@@ -23,8 +23,8 @@ struct AnvilNodeInfo {
 
 /// Returns whether `hardfork` is active at the head of the chain behind `provider`.
 ///
-/// Queries `tempo_forkSchedule` and falls back to `anvil_nodeInfo` for Anvil nodes, which do not
-/// serve the fork schedule. Fails when neither source reports a hardfork known to this build.
+/// Queries `tempo_forkSchedule` and falls back to `anvil_nodeInfo` for older Anvil nodes, which do
+/// not serve the fork schedule. Fails when neither source reports a hardfork known to this build.
 pub async fn is_tempo_hardfork_active<N: Network, P: Provider<N>>(
     provider: &P,
     hardfork: TempoHardfork,
@@ -88,11 +88,14 @@ where
 /// signature commits to the gas limit, so the request carries [`FEE_PAYER_SIGNATURE_MARKER`] in its
 /// place, for which a Tempo node adds that access to the estimate. Before T14 nodes do not handle
 /// the marker, so it is not set there and when the hardfork is unknown.
+///
+/// Returns the hardfork it read from the node, if it read one, so callers can reuse it.
 pub async fn mark_sponsored_gas_estimation<N: Network, P: Provider<N>>(
     provider: &P,
     request: &mut N::TransactionRequest,
     sponsor: Option<Address>,
-) where
+) -> Option<TempoHardfork>
+where
     N::TransactionRequest: FoundryTransactionBuilder<N>,
 {
     request.reset_gas_fees();
@@ -103,7 +106,7 @@ pub async fn mark_sponsored_gas_estimation<N: Network, P: Provider<N>>(
         }
         None => None,
     };
-    let Ok(hardfork) = active_tempo_hardfork(provider).await else { return };
+    let Ok(hardfork) = active_tempo_hardfork(provider).await else { return None };
     if let Some(sponsor) = sponsor_without_token
         && request.is_tempo_aa()
         && !keeps_fee_token_unset::<N>(request)
@@ -113,6 +116,7 @@ pub async fn mark_sponsored_gas_estimation<N: Network, P: Provider<N>>(
     if request.fee_payer_signature().is_none() && hardfork >= TempoHardfork::T14 {
         request.set_fee_payer_signature(FEE_PAYER_SIGNATURE_MARKER);
     }
+    Some(hardfork)
 }
 
 /// Returns the first fallback fee token of `hardfork` that `account` holds, or the first one when
