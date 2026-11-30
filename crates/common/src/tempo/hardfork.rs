@@ -121,7 +121,7 @@ where
 
 /// Returns the first fallback fee token of `hardfork` that `account` holds, or the first one when
 /// it holds none or a balance cannot be read.
-async fn held_fallback_fee_token<N: Network, P: Provider<N>>(
+pub async fn held_fallback_fee_token<N: Network, P: Provider<N>>(
     provider: &P,
     hardfork: TempoHardfork,
     account: Address,
@@ -129,6 +129,7 @@ async fn held_fallback_fee_token<N: Network, P: Provider<N>>(
     let fallback_tokens = hardfork.fallback_fee_tokens();
     if fallback_tokens.len() > 1 {
         for &token in fallback_tokens {
+            // A fallback token missing from this chain, like OUSD on a devnet, fails the lookup.
             let request = N::TransactionRequest::default()
                 .with_to(token)
                 .with_input(ITIP20::balanceOfCall { account }.abi_encode());
