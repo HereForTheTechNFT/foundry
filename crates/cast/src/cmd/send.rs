@@ -323,11 +323,10 @@ impl SendTxArgs {
         // A configurable account sender signs with its owners, which the RPC, a browser wallet or
         // an access key cannot do.
         let (configurable_account, chain) = if access_key.is_some() || externally_signed {
-            eyre::ensure!(
-                !tx.tempo.has_configurable_account_options(),
-                "Tempo configurable accounts cannot be combined with --unlocked, --browser or an \
-                 access key"
-            );
+            tempo::ensure_no_configurable_account(
+                &tx.tempo,
+                "--unlocked, --browser or an access key",
+            )?;
             (None, get_chain(chain, &provider).await?)
         } else {
             // Detection does not depend on the chain, so a chain that is not known yet is
