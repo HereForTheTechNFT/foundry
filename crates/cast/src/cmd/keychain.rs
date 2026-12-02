@@ -3252,8 +3252,16 @@ pub(crate) async fn resolve_keychain_sender(
     }
     let mut signer = keychain_wallet_signer(&wallet, explicit).await?;
     let config = send_tx.eth.load_config()?;
+    // A keystore's linked account only sends for it when it is the expected root, such as a
+    // session's, rather than the key itself.
+    let mut tempo = tx_opts.tempo.clone();
+    if let Some(root) = expected_from
+        && tempo.linked_account(&send_tx.eth.wallet)?.is_some_and(|(account, _)| account != root)
+    {
+        tempo.eoa = true;
+    }
     if let Some(account) = resolve_configurable_account::<TempoNetwork>(
-        &tx_opts.tempo,
+        &tempo,
         &config,
         &send_tx.eth.wallet,
         &mut signer,
@@ -3318,11 +3326,7 @@ pub(crate) async fn send_precompile_tx_with_root_signer(
             return Ok(KeychainTxOutcome::Aborted);
         };
         let hash = sponsor_hash(fee_provider, &mut tx, from, sponsor_fee_payer).await?;
-        if shell::is_json() {
-            sh_println!("{}", json!({ "sponsor_hash": format!("{hash:?}") }))?;
-        } else {
-            sh_println!("{hash:?}")?;
-        }
+        crate::tempo::print_sponsor_hash(hash)?;
         return Ok(KeychainTxOutcome::PrintedSponsorHash);
     }
 

@@ -730,7 +730,9 @@ async fn tempo_t14_fresh_multisig_authorizes_first_send(prj: _, cmd: _) {
 
 /// A configurable account's owners manage the access keys it authorized: `cast keychain revoke`
 /// sends `revokeKey` from the account, named with `--tempo.configurable-account` or linked to the
-/// owner's keystore by `cast wallet new`, rather than from the owner's EOA.
+/// owner's keystore by `cast wallet new`, rather than from the owner's EOA, and prints its sponsor
+/// hash as JSON like an EOA's. A session that the linked keystore's key created for itself is
+/// still revoked from that key.
 // HOME does not override the default keystore directory on Windows.
 #[cfg(not(windows))]
 #[casttest]
@@ -758,8 +760,12 @@ async fn tempo_t14_configurable_account_revokes_access_keys(prj: _, cmd: _) {
     cmd.cast_fuse().env("HOME", home);
     cmd.args(["wallet", "new", "linked", "--unsafe-password", "secret", "--rpc-url", &rpc]);
     let stdout = cmd.assert_success().get_output().stdout_lossy();
-    let linked = stdout.trim().split('\t').next().unwrap().parse::<Address>().unwrap();
-    for account in [explicit, linked] {
+    let [linked, linked_owner] = stdout.trim().split('\t').collect::<Vec<_>>()[..] else {
+        panic!("expected a configurable account record, got {stdout}");
+    };
+    let linked = linked.parse::<Address>().unwrap();
+    let linked_owner = linked_owner.parse::<Address>().unwrap();
+    for account in [explicit, linked, linked_owner] {
         api.anvil_deal_tip20(account, PATH_USD_ADDRESS, U256::from(1_000_000_000_000u64))
             .await
             .unwrap();
@@ -777,16 +783,62 @@ async fn tempo_t14_configurable_account_revokes_access_keys(prj: _, cmd: _) {
         [(0x41, explicit, &explicit_args[..]), (0x42, linked, &linked_args[..])]
     {
         let key = PrivateKeySigner::from_bytes(&B256::repeat_byte(byte)).unwrap().address();
-        let keychain = |cmd: &mut TestCommand, command: &str| {
+        let keychain = |cmd: &mut TestCommand, command: &str, extra: &[&str]| {
             cmd.cast_fuse().env("HOME", home);
             cmd.args(["keychain", command, &key.to_string(), "--force"])
                 .args(args)
                 .args(["--rpc-url", &rpc, "--tempo.fee-token", &fee_token])
-                .assert_success();
+                .args(extra)
+                .assert_success()
+                .get_output()
+                .stdout_lossy()
         };
-        keychain(&mut cmd, "authorize");
+        keychain(&mut cmd, "authorize", &[]);
         assert!(is_provisioned(&mut cmd, &rpc, account, key));
-        keychain(&mut cmd, "revoke");
+        let printed = keychain(&mut cmd, "revoke", &["--tempo.print-sponsor-hash", "--json"]);
+        let printed = parse_json::<serde_json::Value>(printed.trim()).unwrap();
+        assert!(printed["sponsor_hash"].as_str().is_some_and(|hash| hash.len() == 66), "{printed}");
+        assert!(is_provisioned(&mut cmd, &rpc, account, key));
+        keychain(&mut cmd, "revoke", &[]);
         assert!(is_revoked(&mut cmd, account, key), "{key} of {account} is not revoked");
     }
+
+    // A session's root is the key that signs its authorization, not the linked account, so the
+    // key revokes it.
+    let tempo_home = home.join("tempo");
+    let session = |cmd: &mut TestCommand, args: &[&str]| {
+        cmd.cast_fuse().env("HOME", home);
+        cmd.env("TEMPO_HOME", &tempo_home);
+        cmd.args(["--json", "wallet", "session"])
+            .args(args)
+            .args(&linked_args)
+            .assert_success()
+            .get_output()
+            .stdout_lossy()
+    };
+    let created = session(
+        &mut cmd,
+        &[
+            "create",
+            "--root",
+            &linked_owner.to_string(),
+            "--chain-id",
+            &CHAIN_ID.to_string(),
+            "--expires",
+            "10m",
+            "--scope",
+            &fee_token,
+        ],
+    );
+    let created = parse_json::<serde_json::Value>(created.trim()).unwrap();
+    let session_id = created["session_id"].as_str().unwrap();
+    let key = created["key_address"].as_str().unwrap().parse::<Address>().unwrap();
+    cmd.cast_fuse().env("HOME", home);
+    cmd.args(["keychain", "authorize", &key.to_string(), "--eoa"])
+        .args(&linked_args)
+        .args(["--rpc-url", &rpc, "--tempo.fee-token", &fee_token])
+        .assert_success();
+    assert!(is_provisioned(&mut cmd, &rpc, linked_owner, key));
+    session(&mut cmd, &["revoke", session_id, "--rpc-url", &rpc, "--tempo.fee-token", &fee_token]);
+    assert!(is_revoked(&mut cmd, linked_owner, key), "session key {key} is not revoked");
 }

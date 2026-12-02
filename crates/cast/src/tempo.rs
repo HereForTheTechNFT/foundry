@@ -111,6 +111,17 @@ where
     maybe_print_fee_token(provider, fee_token).await
 }
 
+/// Prints a sponsor hash for `--tempo.print-sponsor-hash`, as `{"sponsor_hash": ...}` with
+/// `--json`.
+pub(crate) fn print_sponsor_hash(hash: B256) -> Result<()> {
+    if shell::is_json() {
+        sh_println!("{}", serde_json::json!({ "sponsor_hash": format!("{hash:?}") }))?;
+    } else {
+        sh_println!("{hash:?}")?;
+    }
+    Ok(())
+}
+
 /// Computes the sponsor hash of a built transaction, resolving the fee token for `fee_payer` first
 /// when one is configured. Used by `--tempo.print-sponsor-hash`.
 pub(crate) async fn sponsor_hash<N, P>(

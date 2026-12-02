@@ -416,7 +416,7 @@ impl SendTxArgs {
                 (tx, signer.address())
             };
             let hash = tempo::sponsor_hash(fee_provider, &mut tx, from, sponsor_fee_payer).await?;
-            sh_println!("{hash:?}")?;
+            tempo::print_sponsor_hash(hash)?;
             return Ok(());
         }
 
