@@ -30,9 +30,11 @@ use tokio::signal;
 use crate::{
     cmd::{
         keychain::{
-            KeychainTxOutcome, resolve_keychain_root_signer, send_precompile_tx_with_root_signer,
+            KeychainSender, KeychainTxOutcome, resolve_keychain_sender,
+            send_precompile_tx_with_root_signer,
         },
         print_json_or,
+        send::SendTxArgs,
         tempo_policy_args::{
             parse_period, parse_scope as parse_policy_scope, parse_selector_bytes,
         },
@@ -565,19 +567,39 @@ async fn revoke(
         };
     }
 
-    let root_signer =
-        resolve_keychain_root_signer(&send_tx, Some(entry.root_account), false).await?;
     let calldata = IAccountKeychain::revokeKeyCall { keyId: entry.key_address }.abi_encode();
-    let outcome = send_precompile_tx_with_root_signer(
-        ACCOUNT_KEYCHAIN_ADDRESS,
-        calldata,
-        tx,
-        &send_tx,
-        root_signer,
-        force,
-        || retire_session_entry(session_id).map(drop),
-    )
-    .await
+    let outcome = match resolve_keychain_sender(&tx, &send_tx, Some(entry.root_account)).await? {
+        KeychainSender::Root(root_signer) => {
+            send_precompile_tx_with_root_signer(
+                ACCOUNT_KEYCHAIN_ADDRESS,
+                calldata,
+                tx,
+                &send_tx,
+                root_signer,
+                force,
+                || retire_session_entry(session_id).map(drop),
+            )
+            .await
+        }
+        KeychainSender::Configurable(account) => {
+            // `cast send` does not report a declined EIP-7702 disclosure, which would otherwise be
+            // taken for a revoke.
+            eyre::ensure!(
+                force || tx.auth.is_empty(),
+                "revoking a configurable account's session with --auth requires --force"
+            );
+            SendTxArgs::send_as_configurable_account(
+                ACCOUNT_KEYCHAIN_ADDRESS,
+                calldata,
+                send_tx.clone(),
+                tx,
+                force,
+                account,
+            )
+            .await
+            .map(|()| KeychainTxOutcome::Submitted)
+        }
+    }
     .and_then(|outcome| {
         if outcome == KeychainTxOutcome::PrintedSponsorHash {
             eyre::bail!(PRINT_SPONSOR_HASH_REVOKE_ERROR);

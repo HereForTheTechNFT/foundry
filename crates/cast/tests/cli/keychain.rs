@@ -1652,6 +1652,43 @@ Continue anyway? [y/N] Aborted.
     assert_accounts_store_key_retired(tempo_home.path(), "revoked");
 }
 
+/// A session root that became a Tempo configurable account (T14) by upgrading in place revokes
+/// its provisioned session key from the account, approved by its owner, since its own key can no
+/// longer sign for it.
+#[casttest]
+async fn tempo_t14_wallet_session_revoke_from_upgraded_root(cmd: _) {
+    let (_, handle) =
+        anvil::spawn(NodeConfig::test_tempo().with_hardfork(Some(TempoHardfork::T14.into()))).await;
+    let rpc = handle.http_endpoint();
+    let tempo_home = tempfile::tempdir().unwrap();
+    let (session_id, key_address) = create_session(&mut cmd, tempo_home.path(), "31337");
+    cmd.cast_fuse()
+        .args(["keychain", "authorize", &key_address])
+        .args(["--private-key", accounts::PK1, "--rpc-url", &rpc])
+        .assert_success();
+    cmd.cast_fuse()
+        .args(["wallet", "upgrade", "--force"])
+        .args(["--private-key", accounts::PK1, "--rpc-url", &rpc])
+        .assert_success();
+
+    cmd.cast_fuse();
+    cmd.env("TEMPO_HOME", tempo_home.path());
+    cmd.args(["wallet", "session", "revoke", &session_id])
+        .args(["--private-key", accounts::PK1, "--rpc-url", &rpc])
+        .assert_success();
+
+    let check_output = cmd
+        .cast_fuse()
+        .args(["keychain", "check", accounts::ADDR1, &key_address, "--rpc-url", &rpc, "--json"])
+        .assert_success()
+        .get_output()
+        .stdout_lossy();
+    let checked: serde_json::Value =
+        serde_json::from_str(check_output.trim()).expect("keychain check emits JSON");
+    assert_eq!(checked["data"]["is_revoked"], true);
+    assert_accounts_store_key_retired(tempo_home.path(), "revoked");
+}
+
 #[casttest]
 async fn wallet_session_revoke_sponsor_hash_does_not_mark_revoked(cmd: _) {
     let (_, handle) = anvil::spawn(NodeConfig::test_tempo()).await;
